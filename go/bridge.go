@@ -85,6 +85,8 @@ type bridgeSession struct {
 	closed    bool
 	callbacks C.AppleHPCallbacks
 
+	supportsVirtualDisplay atomic.Bool
+
 	fbMu  sync.Mutex
 	fbPtr unsafe.Pointer
 
@@ -139,6 +141,7 @@ func (b *bridgeSession) OnStateChanged(state int32, errorCode int32, message str
 }
 
 func (b *bridgeSession) OnServerInfo(info libsharing.ServerInfo) {
+	b.supportsVirtualDisplay.Store(info.SupportsVirtualDisplay)
 	if !info.SupportsHighPerformance {
 		b.cbMu.Lock()
 		if !b.closed && b.callbacks.on_media_stopped != nil {
@@ -347,6 +350,11 @@ func applehp_session_create(
 	port C.int32_t,
 	username *C.applehp_cchar_t,
 	password *C.applehp_cchar_t,
+	initWidth C.int32_t,
+	initHeight C.int32_t,
+	initDensity C.double,
+	maxWidth C.int32_t,
+	maxHeight C.int32_t,
 	callbacks C.AppleHPCallbacks,
 	errBuf *C.char,
 	errBufLen C.int32_t,
@@ -393,6 +401,10 @@ func applehp_session_create(
 	}
 	b.session = sess
 
+	if initWidth > 0 && initHeight > 0 && (initDensity == 1 || initDensity == 2) {
+		_ = sess.SetVirtualDisplay(int32(initWidth), int32(initHeight), float64(initDensity), int32(maxWidth), int32(maxHeight))
+	}
+
 	hpOpts := libsharing.NewHighPerformanceOptions()
 	hpOpts.SupportedCodecs = libsharing.DecoderCodecHEVC
 	hpOpts.PixelFormats = pixelFormats444SDR
@@ -416,6 +428,28 @@ func applehp_session_create(
 	sessions[id] = b
 	sessionsMu.Unlock()
 	return C.uint64_t(id)
+}
+
+//export applehp_set_virtual_display
+func applehp_set_virtual_display(
+	handle C.uint64_t,
+	width C.int32_t,
+	height C.int32_t,
+	density C.double,
+	maxWidth C.int32_t,
+	maxHeight C.int32_t,
+) C.int32_t {
+	b := lookupSession(uint64(handle))
+	if b == nil || b.session == nil {
+		return -1
+	}
+	if !b.supportsVirtualDisplay.Load() {
+		return 0
+	}
+	if err := b.session.SetVirtualDisplay(int32(width), int32(height), float64(density), int32(maxWidth), int32(maxHeight)); err != nil {
+		return -1
+	}
+	return 0
 }
 
 //export applehp_session_destroy

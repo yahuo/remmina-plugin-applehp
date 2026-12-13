@@ -33,6 +33,7 @@ typedef struct TestContext {
 	int32_t height;
 	char codec_name[32];
 	char pix_fmt_name[32];
+	char path_name[32];
 
 	struct timespec first_frame_ts;
 	struct timespec last_frame_ts;
@@ -108,13 +109,15 @@ static void on_video_format(
 
 	pthread_mutex_lock(&ctx->mu);
 	applehp_decoder_destroy(ctx->decoder);
-	ctx->decoder = applehp_decoder_create(codec, param_sets, param_sets_size, 1);
+	ctx->decoder = applehp_decoder_create(codec, chroma_format, hdr, param_sets, param_sets_size, 1, 1);
 	ctx->waiting_for_sync = 1;
 	if (ctx->decoder == NULL) {
 		ctx->failed = 1;
 		snprintf(ctx->error_msg, sizeof(ctx->error_msg), "failed to create FFmpeg decoder");
 		ctx->done = 1;
 		pthread_cond_broadcast(&ctx->cv);
+	} else {
+		fprintf(stderr, "[decoder] selected path=%s\n", applehp_decoder_path_name(ctx->decoder));
 	}
 	pthread_mutex_unlock(&ctx->mu);
 }
@@ -171,17 +174,22 @@ static void on_video_unit(
 				frame.codec_name != NULL ? frame.codec_name : "unknown");
 			snprintf(ctx->pix_fmt_name, sizeof(ctx->pix_fmt_name), "%s",
 				frame.pix_fmt_name != NULL ? frame.pix_fmt_name : "unknown");
-			fprintf(stderr, "[decode] first frame: %dx%d codec=%s pix_fmt=%s rgba_stride=%d\n",
-				frame.width, frame.height, ctx->codec_name, ctx->pix_fmt_name, frame.rgba_stride);
+			snprintf(ctx->path_name, sizeof(ctx->path_name), "%s",
+				frame.path_name != NULL ? frame.path_name : "unknown");
+			fprintf(stderr,
+				"[decode] first frame: path=%s %dx%d codec=%s pix_fmt=%s cs=%d full_range=%d is_hw=%d layers=%d\n",
+				ctx->path_name, frame.width, frame.height, ctx->codec_name, ctx->pix_fmt_name,
+				(int)frame.colorspace, frame.full_range, frame.is_hw, frame.num_layers);
 		}
+		applehp_hwframe_unref(frame.hw_frame);
 		ctx->last_frame_ts = now;
 		ctx->decoded_frames++;
 
 		if (ctx->decoded_frames % 25 == 0 || ctx->decoded_frames == ctx->target_frames) {
 			double dt = elapsed_seconds(ctx->first_frame_ts, ctx->last_frame_ts);
 			double fps = dt > 0.0 ? (double)(ctx->decoded_frames - 1) / dt : 0.0;
-			fprintf(stderr, "[decode] frames=%d/%d resolution=%dx%d codec=%s pix_fmt=%s fps=%.2f\n",
-				ctx->decoded_frames, ctx->target_frames,
+			fprintf(stderr, "[decode] frames=%d/%d path=%s resolution=%dx%d codec=%s pix_fmt=%s fps=%.2f\n",
+				ctx->decoded_frames, ctx->target_frames, ctx->path_name,
 				frame.width, frame.height, ctx->codec_name, ctx->pix_fmt_name, fps);
 		}
 
@@ -304,7 +312,11 @@ int main(int argc, char **argv)
 	char err_buf[256] = {0};
 	fprintf(stderr, "Connecting to %s:%d as %s (target=%d frames)...\n",
 		host, port, username, target_frames);
-	uint64_t sess = applehp_session_create(host, port, username, password, cbs, err_buf, (int32_t)sizeof(err_buf));
+	uint64_t sess = applehp_session_create(
+		host, port, username, password,
+		0, 0, 0.0, 0, 0,
+		cbs, err_buf, (int32_t)sizeof(err_buf)
+	);
 	memset(password_buf, 0, sizeof(password_buf));
 	if (sess == 0) {
 		fprintf(stderr, "Failed to create session: %s\n", err_buf);
@@ -350,7 +362,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	printf("SUCCESS: decoded %d frames, resolution=%dx%d, codec=%s, pix_fmt=%s, fps=%.2f (%.2fs)\n",
-		decoded, ctx.width, ctx.height, ctx.codec_name, ctx.pix_fmt_name, fps, dt);
+	printf("SUCCESS: decoded %d frames, path=%s, resolution=%dx%d, codec=%s, pix_fmt=%s, fps=%.2f (%.2fs)\n",
+		decoded, ctx.path_name, ctx.width, ctx.height, ctx.codec_name, ctx.pix_fmt_name, fps, dt);
 	return 0;
 }

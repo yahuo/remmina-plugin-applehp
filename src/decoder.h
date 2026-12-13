@@ -15,23 +15,70 @@ typedef enum {
 	APPLEHP_DECODE_ERROR     = -1,
 } AppleHPDecodeResult;
 
-typedef struct AppleHPFrame {
-	const uint8_t *rgba;
-	int32_t rgba_stride;
+typedef enum {
+	APPLEHP_PATH_SOFTWARE = 0,
+	APPLEHP_PATH_VAAPI    = 1,
+} AppleHPDecodePath;
+
+typedef enum {
+	APPLEHP_CS_BT709  = 0,
+	APPLEHP_CS_BT601  = 1,
+	APPLEHP_CS_BT2020 = 2,
+} AppleHPColorSpace;
+
+#define APPLEHP_MAX_DRM_LAYERS 3
+#define APPLEHP_MAX_DRM_PLANES 4
+
+typedef struct AppleHPDRMPlane {
+	int fd;
+	uint32_t offset;
+	uint32_t pitch;
+	uint64_t modifier;
+} AppleHPDRMPlane;
+
+typedef struct AppleHPDRMLayer {
+	uint32_t format; /* DRM fourcc */
 	int32_t width;
 	int32_t height;
+	int num_planes;
+	AppleHPDRMPlane planes[APPLEHP_MAX_DRM_PLANES];
+} AppleHPDRMLayer;
+
+typedef struct AppleHPFrame {
+	int is_hw;
+
+	/* Software path: RGBA buffer owned by decoder until next decode/destroy */
+	const uint8_t *rgba;
+	int32_t rgba_stride;
+
+	/* Hardware zero-copy path: caller owns hw_frame and must call applehp_hwframe_unref() */
+	void *hw_frame;
+	int num_layers;
+	AppleHPDRMLayer layers[APPLEHP_MAX_DRM_LAYERS];
+
+	int32_t width;
+	int32_t height;
+	AppleHPColorSpace colorspace;
+	int full_range;
 	const char *codec_name;
 	const char *pix_fmt_name;
+	const char *path_name;
 } AppleHPFrame;
 
 AppleHPDecoder *applehp_decoder_create(
 	int32_t codec,
+	int32_t chroma_format,
+	int32_t hdr,
 	const uint8_t *length_prefixed_param_sets,
 	int32_t param_sets_size,
-	int convert_rgba
+	int convert_rgba,
+	int allow_vaapi
 );
 
 void applehp_decoder_destroy(AppleHPDecoder *dec);
+
+AppleHPDecodePath applehp_decoder_path(const AppleHPDecoder *dec);
+const char *applehp_decoder_path_name(const AppleHPDecoder *dec);
 
 AppleHPDecodeResult applehp_decoder_decode(
 	AppleHPDecoder *dec,
@@ -39,5 +86,7 @@ AppleHPDecodeResult applehp_decoder_decode(
 	int32_t size,
 	AppleHPFrame *out_frame
 );
+
+void applehp_hwframe_unref(void *hw_frame);
 
 #endif /* APPLEHP_DECODER_H */

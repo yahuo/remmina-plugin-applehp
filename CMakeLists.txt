@@ -11,6 +11,8 @@ find_package(Threads REQUIRED)
 pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
 pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+pkg_check_modules(LIBVA REQUIRED IMPORTED_TARGET libva)
+pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 
 find_path(REMMINA_INCLUDE_DIR
 	NAMES remmina/plugin.h
@@ -57,7 +59,7 @@ add_dependencies(applehp_bridge applehp_bridge_build)
 
 set(APPLEHP_WARN_FLAGS -Wall -Wextra -Werror)
 
-# Core FFmpeg HEVC software decoder
+# Core FFmpeg HEVC/H.264 decoder (VAAPI hardware with software fallback)
 add_library(applehp_decoder STATIC
 	src/decoder.c
 )
@@ -66,7 +68,11 @@ target_include_directories(applehp_decoder PUBLIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/src"
 	"${GO_BRIDGE_SRC_DIR}"
 )
-target_link_libraries(applehp_decoder PUBLIC PkgConfig::FFMPEG)
+target_link_libraries(applehp_decoder PUBLIC
+	PkgConfig::FFMPEG
+	PkgConfig::LIBVA
+	PkgConfig::LIBDRM
+)
 target_compile_options(applehp_decoder PRIVATE ${APPLEHP_WARN_FLAGS})
 
 # Remmina protocol plugin shared module
@@ -87,6 +93,7 @@ target_link_libraries(remmina-plugin-applehp PRIVATE
 	applehp_bridge
 	PkgConfig::GTK3
 	PkgConfig::EPOXY
+	PkgConfig::LIBDRM
 	Threads::Threads
 	m
 )
