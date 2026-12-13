@@ -1,0 +1,8 @@
+build/
+*.o
+*.a
+*.so
+*.log
+*.remmina
+go/libapplehp_bridge.h
+go/libapplehp_bridge.a
