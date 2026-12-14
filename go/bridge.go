@@ -52,6 +52,12 @@ static inline void applehp_call_video_unit(
 	}
 }
 
+static inline void applehp_call_clipboard_text(AppleHPCallbacks cb, const char *text, int32_t len) {
+	if (cb.on_clipboard_text != NULL) {
+		cb.on_clipboard_text(cb.userdata, text, len);
+	}
+}
+
 static inline void applehp_call_media_stopped(AppleHPCallbacks cb, int32_t error_code, const char *message) {
 	if (cb.on_media_stopped != NULL) {
 		cb.on_media_stopped(cb.userdata, error_code, message);
@@ -76,6 +82,8 @@ const (
 
 	// Allow 60 FPS negotiation up to 4K (width * height * 180).
 	decoderMaxPixelRate int64 = 3840 * 2160 * 180
+
+	typeUTF8PlainText = "public.utf8-plain-text"
 )
 
 type bridgeSession struct {
@@ -189,11 +197,28 @@ func (b *bridgeSession) OnFramebufferUpdate(update libsharing.FramebufferUpdate)
 func (b *bridgeSession) OnCursorImage(cursor *libsharing.CursorImage)            {}
 func (b *bridgeSession) OnCursorPosition(x int32, y int32)                       {}
 func (b *bridgeSession) OnDisplays(displays libsharing.DisplayList)              {}
-func (b *bridgeSession) OnClipboard(clipboard libsharing.Clipboard)              {}
-func (b *bridgeSession) OnClipboardProblem(kind int32, message string)           {}
-func (b *bridgeSession) OnBell()                                                 {}
-func (b *bridgeSession) OnKeyboardSource(sourceID string, secureInput bool)      {}
-func (b *bridgeSession) OnStatus(status int32)                                   {}
+func (b *bridgeSession) OnClipboard(clipboard libsharing.Clipboard) {
+	for _, item := range clipboard.Items {
+		for _, flavor := range item.Flavors {
+			if flavor.Type != typeUTF8PlainText || flavor.Promise {
+				continue
+			}
+			b.cbMu.Lock()
+			if !b.closed && b.callbacks.on_clipboard_text != nil {
+				cText := C.CBytes(flavor.Data)
+				C.applehp_call_clipboard_text(b.callbacks, (*C.char)(cText), C.int32_t(len(flavor.Data)))
+				C.free(cText)
+			}
+			b.cbMu.Unlock()
+			return
+		}
+	}
+}
+
+func (b *bridgeSession) OnClipboardProblem(kind int32, message string)      {}
+func (b *bridgeSession) OnBell()                                            {}
+func (b *bridgeSession) OnKeyboardSource(sourceID string, secureInput bool) {}
+func (b *bridgeSession) OnStatus(status int32)                              {}
 
 func (b *bridgeSession) OnPrompt(prompt libsharing.Prompt) {
 	if b.session == nil {
@@ -378,7 +403,7 @@ func applehp_session_create(
 	opts.LoginType = libsharing.LoginAccount
 	opts.Mode = libsharing.ModeControl
 	opts.Quality = libsharing.QualityAdaptive
-	opts.SharedClipboard = false
+	opts.SharedClipboard = callbacks.on_clipboard_text != nil
 	opts.Audio = false
 	opts.Microphone = false
 	opts.AllowUnverifiedLogin = true
@@ -517,6 +542,22 @@ func applehp_send_keycode(handle C.uint64_t, keycode C.int32_t, keyboardType C.i
 		return -1
 	}
 	if err := b.session.SendKeyCode(int32(keycode), int32(keyboardType), int32(keysym), down != 0); err != nil {
+		return -1
+	}
+	return 0
+}
+
+//export applehp_send_clipboard_text
+func applehp_send_clipboard_text(handle C.uint64_t, text *C.applehp_cchar_t, length C.int32_t) C.int32_t {
+	b := lookupSession(uint64(handle))
+	if b == nil || b.session == nil || text == nil || length < 0 {
+		return -1
+	}
+	data := C.GoBytes(unsafe.Pointer(text), C.int(length))
+	clipboard := libsharing.Clipboard{Items: []libsharing.ClipboardItem{{
+		Flavors: []libsharing.ClipboardFlavor{{Type: typeUTF8PlainText, Data: data}},
+	}}}
+	if err := b.session.SetClipboard(clipboard); err != nil {
 		return -1
 	}
 	return 0
