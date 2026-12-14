@@ -80,6 +80,13 @@ typedef void (*applehp_media_stopped_cb)(
 	const char *message
 );
 
+/* Plain text the Mac copied, as UTF-8 without a terminating NUL. */
+typedef void (*applehp_clipboard_text_cb)(
+	void *userdata,
+	const char *text,
+	int32_t len
+);
+
 typedef struct AppleHPCallbacks {
 	void *userdata;
 	applehp_state_cb on_state;
@@ -87,6 +94,8 @@ typedef struct AppleHPCallbacks {
 	applehp_video_format_cb on_video_format;
 	applehp_video_unit_cb on_video_unit;
 	applehp_media_stopped_cb on_media_stopped;
+	/* Set to share the Mac's clipboard; NULL leaves it off. */
+	applehp_clipboard_text_cb on_clipboard_text;
 } AppleHPCallbacks;
 
 #endif /* APPLEHP_BRIDGE_TYPES_H */
