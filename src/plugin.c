@@ -1333,6 +1333,7 @@ static gboolean start_session_with_creds(
 		password != NULL ? password : "",
 		init_vd.width, init_vd.height, (double)init_vd.density,
 		init_vd.max_side, init_vd.max_side,
+		(applehp_vaapi_hevc_profiles(NULL) & APPLEHP_VAAPI_HEVC_MAIN444) != 0,
 		cbs, err_buf, (int32_t)sizeof(err_buf)
 	);
 	if (sess == 0) {

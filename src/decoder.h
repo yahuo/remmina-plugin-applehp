@@ -51,10 +51,18 @@ typedef struct AppleHPFrame {
 	const uint8_t *rgba;
 	int32_t rgba_stride;
 
-	/* Hardware zero-copy path: caller owns hw_frame and must call applehp_hwframe_unref() */
+	/* Hardware zero-copy path, and the software path's planes: caller owns
+	 * hw_frame and must call applehp_hwframe_unref() */
 	void *hw_frame;
 	int num_layers;
 	AppleHPDRMLayer layers[APPLEHP_MAX_DRM_LAYERS];
+
+	/* Software path without convert_rgba: 8-bit Y, U and V planes kept alive
+	 * by hw_frame, and their chroma format, 420 or 444. A picture in another
+	 * format comes as RGBA instead, with chroma_format 0. */
+	const uint8_t *planes[3];
+	int32_t strides[3];
+	int chroma_format;
 
 	int32_t width;
 	int32_t height;
@@ -74,6 +82,28 @@ AppleHPDecoder *applehp_decoder_create(
 	int convert_rgba,
 	int allow_vaapi
 );
+
+/* The same, decoding on the GPU of a DRM render node ("/dev/dri/renderD128")
+ * so that its frames can be drawn there; NULL is the default device. */
+AppleHPDecoder *applehp_decoder_create_with_device(
+	int32_t codec,
+	int32_t chroma_format,
+	int32_t hdr,
+	const uint8_t *length_prefixed_param_sets,
+	int32_t param_sets_size,
+	int convert_rgba,
+	int allow_vaapi,
+	const char *render_node
+);
+
+enum {
+	APPLEHP_VAAPI_HEVC_MAIN    = 1 << 0, /* 8-bit 4:2:0 */
+	APPLEHP_VAAPI_HEVC_MAIN444 = 1 << 1, /* 8-bit 4:4:4 */
+};
+
+/* The HEVC profiles the VAAPI driver of a DRM render node decodes, as a mask
+ * of the above; NULL is the default device. 0 without VAAPI. */
+int applehp_vaapi_hevc_profiles(const char *render_node);
 
 void applehp_decoder_destroy(AppleHPDecoder *dec);
 

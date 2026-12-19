@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 typedef const char applehp_cchar_t;
+typedef const uint8_t applehp_cuint8_t;
 
 enum {
 	APPLEHP_STATE_CONNECTING           = 1,
@@ -87,6 +88,57 @@ typedef void (*applehp_clipboard_text_cb)(
 	int32_t len
 );
 
+/* A PNG image the Mac copied. */
+typedef void (*applehp_clipboard_png_cb)(
+	void *userdata,
+	const uint8_t *data,
+	int32_t len
+);
+
+/* The Mac's pointer: premultiplied BGRA pixels, width * 4 bytes a row. A
+ * width and height of 0 is the plain arrow. */
+typedef void (*applehp_cursor_cb)(
+	void *userdata,
+	int32_t width,
+	int32_t height,
+	int32_t hotspot_x,
+	int32_t hotspot_y,
+	const uint8_t *pixels,
+	int32_t pixels_len
+);
+
+/* The Mac hid its pointer (0), as while typing, or shows it again (1). */
+typedef void (*applehp_cursor_visible_cb)(
+	void *userdata,
+	int32_t visible
+);
+
+/* The sound's format, before its first packet: format_id is Core Audio's
+ * ('aace' for AAC-ELD) and the cookie the decoder's AudioSpecificConfig. */
+typedef void (*applehp_audio_format_cb)(
+	void *userdata,
+	uint32_t format_id,
+	int32_t sample_rate,
+	int32_t channels,
+	int32_t frames_per_packet,
+	const uint8_t *cookie,
+	int32_t cookie_len
+);
+
+typedef void (*applehp_audio_packet_cb)(
+	void *userdata,
+	const uint8_t *data,
+	int32_t len
+);
+
+/* A file sent with applehp_drop_files() arrived (error_code 0) or did not. */
+typedef void (*applehp_file_transfer_cb)(
+	void *userdata,
+	const char *name,
+	int32_t error_code,
+	const char *message
+);
+
 typedef struct AppleHPCallbacks {
 	void *userdata;
 	applehp_state_cb on_state;
@@ -94,8 +146,15 @@ typedef struct AppleHPCallbacks {
 	applehp_video_format_cb on_video_format;
 	applehp_video_unit_cb on_video_unit;
 	applehp_media_stopped_cb on_media_stopped;
-	/* Set to share the Mac's clipboard; NULL leaves it off. */
+	/* Set either to share the Mac's clipboard; both NULL leaves it off. */
 	applehp_clipboard_text_cb on_clipboard_text;
+	applehp_clipboard_png_cb on_clipboard_png;
+	applehp_cursor_cb on_cursor;
+	applehp_cursor_visible_cb on_cursor_visible;
+	/* Set on_audio_packet to have the Mac send its sound; NULL leaves it off. */
+	applehp_audio_format_cb on_audio_format;
+	applehp_audio_packet_cb on_audio_packet;
+	applehp_file_transfer_cb on_file_transfer;
 } AppleHPCallbacks;
 
 #endif /* APPLEHP_BRIDGE_TYPES_H */
