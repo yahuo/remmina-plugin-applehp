@@ -94,6 +94,7 @@ int32_t applehp_gdk_keycode_to_mac(uint16_t hardware_keycode)
 	case KEY_RIGHTSHIFT: return 0x3C;
 	case KEY_RIGHTALT:   return 0x3D;
 	case KEY_RIGHTCTRL:  return 0x3E;
+	case KEY_FN:         return 0x3F;
 
 	/* Function keys */
 	case KEY_F1:  return 0x7A;
