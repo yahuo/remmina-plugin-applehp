@@ -315,6 +315,7 @@ int main(int argc, char **argv)
 	uint64_t sess = applehp_session_create(
 		host, port, username, password,
 		0, 0, 0.0, 0, 0,
+		(applehp_vaapi_hevc_profiles(NULL) & APPLEHP_VAAPI_HEVC_MAIN444) != 0,
 		cbs, err_buf, (int32_t)sizeof(err_buf)
 	);
 	memset(password_buf, 0, sizeof(password_buf));

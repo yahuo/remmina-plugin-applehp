@@ -259,10 +259,10 @@ static int open_software_context(AppleHPDecoder *dec)
 	return 0;
 }
 
-static int open_vaapi_context(AppleHPDecoder *dec, int32_t codec, int32_t chroma_format)
+static int open_vaapi_context(AppleHPDecoder *dec, int32_t codec, int32_t chroma_format, const char *render_node)
 {
 	AVBufferRef *hwdev = NULL;
-	if (av_hwdevice_ctx_create(&hwdev, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) < 0) {
+	if (av_hwdevice_ctx_create(&hwdev, AV_HWDEVICE_TYPE_VAAPI, render_node, NULL, 0) < 0) {
 		return -1;
 	}
 	if (!vaapi_supports_stream(hwdev, codec, chroma_format)) {
@@ -277,7 +277,8 @@ static int open_vaapi_context(AppleHPDecoder *dec, int32_t codec, int32_t chroma
 	}
 	ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
 	ctx->thread_count = 1;
-	ctx->extra_hw_frames = 4;
+	/* The frame waiting to be drawn and the one on screen. */
+	ctx->extra_hw_frames = 2;
 	ctx->hw_device_ctx = av_buffer_ref(hwdev);
 	if (ctx->hw_device_ctx == NULL) {
 		avcodec_free_context(&ctx);
@@ -301,6 +302,28 @@ static int open_vaapi_context(AppleHPDecoder *dec, int32_t codec, int32_t chroma
 	return 0;
 }
 
+int applehp_vaapi_hevc_profiles(const char *render_node)
+{
+	if (force_software_env()) {
+		return 0;
+	}
+	av_log_set_level(AV_LOG_ERROR);
+
+	AVBufferRef *hwdev = NULL;
+	if (av_hwdevice_ctx_create(&hwdev, AV_HWDEVICE_TYPE_VAAPI, render_node, NULL, 0) < 0) {
+		return 0;
+	}
+	int profiles = 0;
+	if (vaapi_supports_stream(hwdev, APPLEHP_CODEC_HEVC, 1)) {
+		profiles |= APPLEHP_VAAPI_HEVC_MAIN;
+	}
+	if (vaapi_supports_stream(hwdev, APPLEHP_CODEC_HEVC, 3)) {
+		profiles |= APPLEHP_VAAPI_HEVC_MAIN444;
+	}
+	av_buffer_unref(&hwdev);
+	return profiles;
+}
+
 AppleHPDecoder *applehp_decoder_create(
 	int32_t codec,
 	int32_t chroma_format,
@@ -309,6 +332,24 @@ AppleHPDecoder *applehp_decoder_create(
 	int32_t param_sets_size,
 	int convert_rgba,
 	int allow_vaapi
+)
+{
+	return applehp_decoder_create_with_device(
+		codec, chroma_format, hdr,
+		length_prefixed_param_sets, param_sets_size,
+		convert_rgba, allow_vaapi, NULL
+	);
+}
+
+AppleHPDecoder *applehp_decoder_create_with_device(
+	int32_t codec,
+	int32_t chroma_format,
+	int32_t hdr,
+	const uint8_t *length_prefixed_param_sets,
+	int32_t param_sets_size,
+	int convert_rgba,
+	int allow_vaapi,
+	const char *render_node
 )
 {
 	enum AVCodecID codec_id;
@@ -362,7 +403,7 @@ AppleHPDecoder *applehp_decoder_create(
 	}
 
 	int try_vaapi = allow_vaapi != 0 && hdr == 0 && !force_software_env();
-	if (try_vaapi && open_vaapi_context(dec, codec, chroma_format) == 0) {
+	if (try_vaapi && open_vaapi_context(dec, codec, chroma_format, render_node) == 0) {
 		return dec;
 	}
 
@@ -597,6 +638,29 @@ static int export_drm_prime(const AVFrame *va_frame, AppleHPFrame *out_frame)
 	return 0;
 }
 
+/* The planes as the decoder left them, held by a reference of their own. */
+static int export_planes(const AVFrame *frame, AppleHPFrame *out_frame)
+{
+	int full_range = out_frame->full_range;
+	enum AVPixelFormat fmt = normalize_yuvj((enum AVPixelFormat)frame->format, &full_range);
+	if (fmt != AV_PIX_FMT_YUV420P && fmt != AV_PIX_FMT_YUV444P) {
+		return -1;
+	}
+
+	AVFrame *ref = av_frame_clone(frame);
+	if (ref == NULL) {
+		return -1;
+	}
+	for (int i = 0; i < 3; i++) {
+		out_frame->planes[i] = ref->data[i];
+		out_frame->strides[i] = ref->linesize[i];
+	}
+	out_frame->chroma_format = fmt == AV_PIX_FMT_YUV420P ? 420 : 444;
+	out_frame->full_range = full_range;
+	out_frame->hw_frame = ref;
+	return 0;
+}
+
 static int decode_annexb_once(AppleHPDecoder *dec, int32_t size)
 {
 	av_packet_unref(dec->pkt);
@@ -695,7 +759,7 @@ AppleHPDecodeResult applehp_decoder_decode(
 			: av_get_pix_fmt_name((enum AVPixelFormat)dec->frame->format);
 	} else {
 		out_frame->pix_fmt_name = av_get_pix_fmt_name((enum AVPixelFormat)dec->frame->format);
-		if (dec->convert_rgba) {
+		if (dec->convert_rgba || export_planes(dec->frame, out_frame) < 0) {
 			if (convert_frame_to_rgba(dec, dec->frame) < 0) {
 				return APPLEHP_DECODE_ERROR;
 			}
